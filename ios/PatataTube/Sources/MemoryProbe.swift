@@ -36,8 +36,10 @@ enum MemoryProbe {
     }
 
     /// Bytes the app can still allocate before iOS kills it (0 if unavailable).
+    /// Clamped: some simulators report a negative value, and a plain UInt64(_:)
+    /// conversion traps on it at launch.
     static func availableBytes() -> UInt64 {
-        UInt64(os_proc_available_memory())
+        UInt64(clamping: os_proc_available_memory())
     }
 
     private static func mb(_ bytes: UInt64?) -> Double {
