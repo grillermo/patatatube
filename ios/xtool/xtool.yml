@@ -1,0 +1,11 @@
+version: 1
+bundleID: com.patatatube.app
+infoPath: .gen/Info.plist
+iconPath: ../PatataTube/Sources/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+resources:
+  - .gen/Logo.png
+  - .gen/Logo@2x.png
+  - .gen/Logo@3x.png
+  - .gen/Autoplay.png
+  - .gen/Autoplay@2x.png
+  - .gen/Autoplay@3x.png
