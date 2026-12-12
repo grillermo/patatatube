@@ -56,4 +56,49 @@ for name in Logo Autoplay; do
 done
 
 cd "$here"
-xtool dev build --ipa --configuration "$config"
+xtool dev build --configuration "$config"
+
+# xtool embeds a static xcframework (Sentry's) in Frameworks/ as if it were
+# dynamic. Its code is already linked into the app binary, and an ar archive
+# in Frameworks/ is not a loadable Mach-O: zsign refuses to sign it and iOS
+# may refuse to install it. Drop those, then package the .ipa ourselves.
+python3 -I - "$here/xtool/PatataTube.app" "$here/xtool/PatataTube.ipa" <<'PY'
+import os, plistlib, shutil, struct, sys, zipfile
+app, ipa = sys.argv[1:]
+
+def is_static_archive(path):
+    with open(path, "rb") as f:
+        data = f.read(8)
+        if data.startswith(b"!<arch>"):
+            return True
+        if data[:4] != b"\xca\xfe\xba\xbe":  # FAT_MAGIC (big-endian)
+            return False
+        (count,) = struct.unpack(">I", data[4:8])
+        for i in range(count):
+            f.seek(8 + i * 20)
+            _, _, offset, _, _ = struct.unpack(">5I", f.read(20))
+            f.seek(offset)
+            if not f.read(7) == b"!<arch>":
+                return False
+        return count > 0
+
+fw_dir = os.path.join(app, "Frameworks")
+for fw in sorted(os.listdir(fw_dir)) if os.path.isdir(fw_dir) else []:
+    path = os.path.join(fw_dir, fw)
+    with open(os.path.join(path, "Info.plist"), "rb") as f:
+        exe = plistlib.load(f).get("CFBundleExecutable", fw.removesuffix(".framework"))
+    if is_static_archive(os.path.join(path, exe)):
+        print(f"Dropping static framework {fw}")
+        shutil.rmtree(path)
+if os.path.isdir(fw_dir) and not os.listdir(fw_dir):
+    os.rmdir(fw_dir)
+if os.path.exists(ipa):
+    os.remove(ipa)
+root = os.path.dirname(app)
+with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
+    for dirpath, _, files in os.walk(app):
+        for name in files:
+            full = os.path.join(dirpath, name)
+            z.write(full, os.path.join("Payload", os.path.relpath(full, root)))
+print(f"Wrote to {ipa}")
+PY
