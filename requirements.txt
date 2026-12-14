@@ -1,24 +1,28 @@
-fastapi==0.115.0
-python-multipart==0.0.31
-uvicorn==0.30.6
+fastapi==0.168.1
+python-multipart==0.0.34
+uvicorn==0.57.0
 gunicorn==23.0.0
-uvicorn-worker==0.2.0
+uvicorn-worker==0.4.0
 pybalt==2025.7.1
-yt-dlp==2026.8.19
-PyYAML==6.0.2
-python-dotenv==1.2.2
-httpx==0.27.2
+yt-dlp==2026.12.12
+PyYAML==6.0.4
+python-dotenv==1.2.4
+httpx==0.29.0
 Jinja2==3.1.6
 aiofiles==25.1.0
-aiohttp==3.14.4
+aiohttp==3.14.5
 colorama==0.4.6
-prompt_toolkit==3.0.52
+prompt_toolkit==3.0.53
 pytube==15.0.0
 requests==2.34.2
 rich==15.0.0
 # Used ONLY from gunicorn_conf.py, pre-fork, in the arbiter. Never call this
 # from a forked worker on macOS -- see the comment block in gunicorn_conf.py.
-setproctitle==1.3.7
-pytest==8.3.3
-pytest-asyncio==0.24.0
-watchfiles==0.24.0
+setproctitle==1.3.8
+pytest==9.2.0
+pytest-asyncio==1.5.0
+watchfiles==1.3.0
+# Transitive pins for security fixes
+certifi==2026.11.20
+multidict==6.9.1
+urllib3==2.8.0

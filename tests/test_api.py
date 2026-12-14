@@ -1238,8 +1238,9 @@ def test_position_rejects_non_finite_seconds(client, monkeypatch, secs):
     )
     resp = client.post(
         f"/api/videos/{video_id}/position",
-        json={"secs": secs},
-        headers={"Authorization": "Bearer test-secret"},
+        # Raw body: newer Starlette test clients refuse to serialize NaN/Infinity.
+        content='{"secs": %s}' % {"nan": "NaN", "inf": "Infinity", "-inf": "-Infinity"}[repr(secs)],
+        headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
     )
     assert resp.status_code == 422
 
