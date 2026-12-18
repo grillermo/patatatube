@@ -193,6 +193,43 @@ def test_encode_cmd_targets_ipad1_main_31(tmp_path):
     assert cmd[-1] == str(tmp_path / "out.part")
 
 
+@pytest.mark.parametrize("encoder", ["aac_at", "aac"])
+def test_encode_cmd_uses_the_detected_audio_encoder(tmp_path, monkeypatch, encoder):
+    import sd
+    monkeypatch.setattr(sd, "audio_encoder", lambda: encoder)
+    cmd = sd.encode_cmd(tmp_path / "in.mp4", tmp_path / "out.part")
+    assert cmd[cmd.index("-c:a") + 1] == encoder
+
+
+@pytest.mark.parametrize("listing,expected", [
+    (" A....D aac                  AAC (Advanced Audio Coding)\n"
+     " A..... aac_at               aac (AudioToolbox) (codec aac)\n", "aac_at"),
+    (" A....D aac                  AAC (Advanced Audio Coding)\n", "aac"),
+])
+def test_audio_encoder_prefers_audiotoolbox(monkeypatch, listing, expected):
+    import subprocess
+    import sd
+    sd.audio_encoder.cache_clear()
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=listing))
+    try:
+        assert sd.audio_encoder() == expected
+    finally:
+        sd.audio_encoder.cache_clear()
+
+
+def test_audio_encoder_falls_back_without_ffmpeg(monkeypatch):
+    import subprocess
+    import sd
+    sd.audio_encoder.cache_clear()
+    def boom(*a, **k):
+        raise FileNotFoundError("ffmpeg")
+    monkeypatch.setattr(subprocess, "run", boom)
+    try:
+        assert sd.audio_encoder() == "aac"
+    finally:
+        sd.audio_encoder.cache_clear()
+
+
 def test_encode_cmd_scale_filter_caps_both_dimensions(tmp_path):
     """A portrait source (e.g. a YouTube Short) must not leave height
     uncapped -- min(1280,iw) alone only caps width, letting a 1080x1920

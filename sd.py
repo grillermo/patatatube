@@ -7,9 +7,12 @@ has played this round live in the single-row `sd_state` table, so the choice
 survives restarts and needs no client storage an iOS 5 browser lacks.
 See docs/superpowers/specs/2026-09-18-sd-page-design.md.
 """
+import functools
 import logging
 import os
 import random
+import re
+import subprocess
 from pathlib import Path
 
 import db
@@ -39,6 +42,26 @@ def part_path(video_id: int) -> Path:
     return VIDEOS_DIR / f"{sd_filename(video_id)}.part"
 
 
+@functools.cache
+def audio_encoder() -> str:
+    """Apple's AAC encoder (`aac_at`) when this ffmpeg has it, else ffmpeg's own.
+
+    ffmpeg's native `aac` encoder now and then writes a frame that ffmpeg and
+    macOS decode cleanly but the iPad 1's decoder turns into a loud crack. Video
+    629 had one at 6:12.4: recorded off the iPad's headphone jack, it cracked on
+    every play, while the same audio from `aac_at` played clean. The
+    converter runs on the macmini, where `aac_at` exists; anywhere else falls
+    back to `aac`."""
+    try:
+        out = subprocess.run(
+            [FFMPEG_BIN, "-hide_banner", "-encoders"],
+            capture_output=True, text=True, timeout=10,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return "aac"
+    return "aac_at" if re.search(r"^\s*A\S*\s+aac_at\b", out, re.M) else "aac"
+
+
 def encode_cmd(src: Path, dst: Path) -> list[str]:
     """Always a re-encode: a copied High-profile stream is exactly what the
     iPad 1 cannot decode. -f mp4 because the .part suffix hides the format."""
@@ -50,7 +73,7 @@ def encode_cmd(src: Path, dst: Path) -> list[str]:
         "-vf", "scale=w=1280:h=720:force_original_aspect_ratio=decrease:force_divisible_by=2",
         "-r", "30",
         "-maxrate", "2.5M", "-bufsize", "5M",
-        "-c:a", "aac", "-b:a", "128k", "-ac", "2",
+        "-c:a", audio_encoder(), "-b:a", "128k", "-ac", "2",
         "-movflags", "+faststart", "-f", "mp4", str(dst),
     ]
 
