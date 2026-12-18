@@ -64,6 +64,11 @@
         player.load();
         player.play();
         setText(titleEl, v.title);
+        if (window.history && window.history.replaceState) {
+          try {
+            window.history.replaceState(null, '', '/sd/' + v.id);
+          } catch (e) {}
+        }
       } else if (xhr.status === 204) {
         show('No videos ready in this group.');
       } else {

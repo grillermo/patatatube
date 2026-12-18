@@ -133,6 +133,30 @@ def current_video() -> dict | None:
     return next_video()
 
 
+def select_video(video_id: int) -> dict | None:
+    """Load a specific SD-ready video for /sd/{video_id}.
+
+    Returns None when the video is missing or has no SD rendition yet. When the
+    video belongs to the active /sd group, records it as `current_id` so
+    `next_video()` won't immediately repeat it and `/sd` points back here.
+    """
+    video = db.get_video(video_id)
+    if not video or video.get("status") != "done" or not video.get("sd_ready"):
+        return None
+    state = db.get_sd_state()
+    group_id = state["group_id"]
+    if (
+        group_id is not None
+        and video.get("group_id") == group_id
+        and state["current_id"] != video_id
+    ):
+        played = state["played"]
+        if video_id not in played:
+            played = played + [video_id]
+        db.save_sd_state(group_id, video_id, played)
+    return video
+
+
 def enqueue_missing(group_id: int, priority: int = SD_PRIORITY) -> tuple[int, int]:
     """Queue an `sd` job for each eligible video without one. Returns
     (queued, already_pending); a pending job keeps its original priority."""

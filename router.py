@@ -1179,6 +1179,21 @@ async def sd_page(request: Request):
         return RedirectResponse(url=f"/login?next={quote('/sd', safe='')}", status_code=303)
     group_id = db.get_sd_state()["group_id"]
     video = sd.current_video() if group_id is not None else None
+    if video is not None:
+        return RedirectResponse(url=f"/sd/{video['id']}", status_code=303)
+    total, ready = db.sd_counts(group_id) if group_id is not None else (0, 0)
+    return build_sd_page(db.list_groups(), group_id, None, total, ready)
+
+
+@router.get("/sd/{video_id}", response_class=HTMLResponse)
+async def sd_video_page(video_id: int, request: Request):
+    if not _cookie_token_valid(request):
+        target = f"/sd/{video_id}"
+        return RedirectResponse(url=f"/login?next={quote(target, safe='')}", status_code=303)
+    video = sd.select_video(video_id)
+    if video is None:
+        return RedirectResponse(url="/sd", status_code=303)
+    group_id = db.get_sd_state()["group_id"]
     total, ready = db.sd_counts(group_id) if group_id is not None else (0, 0)
     return build_sd_page(db.list_groups(), group_id, video, total, ready)
 
@@ -1197,7 +1212,8 @@ async def sd_next(request: Request):
     _check_token_or_query(request)
     video = sd.next_video()
     if "application/json" not in request.headers.get("Accept", ""):
-        return RedirectResponse(url="/sd", status_code=303)
+        url = f"/sd/{video['id']}" if video is not None else "/sd"
+        return RedirectResponse(url=url, status_code=303)
     if video is None:
         return Response(status_code=204)
     return {

@@ -360,16 +360,58 @@ def _page_client(monkeypatch, tmp_path, cookie=True):
 def test_sd_page_redirects_to_login_without_cookie(tmp_db, monkeypatch, tmp_path):
     with _page_client(monkeypatch, tmp_path, cookie=False) as client:
         resp = client.get("/sd", follow_redirects=False)
+        video_resp = client.get("/sd/12", follow_redirects=False)
     assert resp.status_code == 303
     assert resp.headers["location"] == "/login?next=%2Fsd"
+    assert video_resp.status_code == 303
+    assert video_resp.headers["location"] == "/login?next=%2Fsd%2F12"
 
 
-def test_sd_page_plays_a_ready_video(tmp_db, monkeypatch, tmp_path):
+def test_sd_page_redirects_to_video_url_and_plays_it(tmp_db, monkeypatch, tmp_path):
     vid = _done_video(tmp_db, _children(tmp_db), sd_ready=True)
     with _page_client(monkeypatch, tmp_path) as client:
-        html = client.get("/sd").text
+        redirect = client.get("/sd", follow_redirects=False)
+        html = client.get(f"/sd/{vid}").text
+    assert redirect.status_code == 303
+    assert redirect.headers["location"] == f"/sd/{vid}"
     assert f'src="/videos/{vid}/sd.mp4"' in html
     assert 'id="player"' in html
+    assert "replaceState(null, '', '/sd/' + v.id)" in html
+
+
+def test_sd_video_page_updates_state_for_same_group_and_keeps_other_group(tmp_db, monkeypatch, tmp_path):
+    gid = _children(tmp_db)
+    adults = tmp_db.get_group_by_name("adults")["id"]
+    a = _done_video(tmp_db, gid, sd_ready=True)
+    b = _done_video(tmp_db, gid, sd_ready=True)
+    other = _done_video(tmp_db, adults, sd_ready=True)
+    tmp_db.save_sd_state(gid, a, [a])
+
+    with _page_client(monkeypatch, tmp_path) as client:
+        html_b = client.get(f"/sd/{b}").text
+        state_after_b = tmp_db.get_sd_state()
+        html_other = client.get(f"/sd/{other}").text
+        state_after_other = tmp_db.get_sd_state()
+
+    assert f'src="/videos/{b}/sd.mp4"' in html_b
+    assert state_after_b == {"group_id": gid, "current_id": b, "played": [a, b]}
+    assert f'src="/videos/{other}/sd.mp4"' in html_other
+    assert state_after_other == {"group_id": gid, "current_id": b, "played": [a, b]}
+
+
+def test_sd_video_page_redirects_to_sd_when_missing_or_not_ready(tmp_db, monkeypatch, tmp_path):
+    gid = _children(tmp_db)
+    not_ready = _done_video(tmp_db, gid, sd_ready=False)
+    queued = tmp_db.add_video("https://twitter.com/x/status/99", group_id=gid)
+
+    with _page_client(monkeypatch, tmp_path) as client:
+        missing = client.get("/sd/99999", follow_redirects=False)
+        unready = client.get(f"/sd/{not_ready}", follow_redirects=False)
+        pending = client.get(f"/sd/{queued}", follow_redirects=False)
+
+    assert missing.status_code == 303 and missing.headers["location"] == "/sd"
+    assert unready.status_code == 303 and unready.headers["location"] == "/sd"
+    assert pending.status_code == 303 and pending.headers["location"] == "/sd"
 
 
 def test_sd_page_shows_preparing_progress(tmp_db, monkeypatch, tmp_path):
@@ -377,10 +419,11 @@ def test_sd_page_shows_preparing_progress(tmp_db, monkeypatch, tmp_path):
     _done_video(tmp_db, gid)
     _done_video(tmp_db, gid)
     with _page_client(monkeypatch, tmp_path) as client:
-        html = client.get("/sd").text
-    assert "Preparing 0 of 2" in html
-    assert 'http-equiv="refresh"' in html
-    assert 'id="player"' not in html
+        resp = client.get("/sd", follow_redirects=False)
+    assert resp.status_code == 200
+    assert "Preparing 0 of 2" in resp.text
+    assert 'http-equiv="refresh"' in resp.text
+    assert 'id="player"' not in resp.text
 
 
 def test_sd_page_empty_group_and_no_group(tmp_db, monkeypatch, tmp_path):
@@ -419,13 +462,15 @@ def test_sd_next_json_html_and_empty(tmp_db, monkeypatch, tmp_path):
         as_form = client.post("/sd/next", follow_redirects=False)
         tmp_db.set_sd_ready(vid, False)
         empty = client.post("/sd/next", headers={"Accept": "application/json"})
+        empty_form = client.post("/sd/next", follow_redirects=False)
     with _page_client(monkeypatch, tmp_path, cookie=False) as anon_client:
         anon = anon_client.post("/sd/next")
     assert as_json.status_code == 200
     assert as_json.json() == {"id": vid, "title": as_json.json()["title"],
                               "src": f"/videos/{vid}/sd.mp4"}
-    assert as_form.status_code == 303 and as_form.headers["location"] == "/sd"
+    assert as_form.status_code == 303 and as_form.headers["location"] == f"/sd/{vid}"
     assert empty.status_code == 204
+    assert empty_form.status_code == 303 and empty_form.headers["location"] == "/sd"
     assert anon.status_code == 401
 
 
