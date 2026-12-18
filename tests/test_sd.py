@@ -565,3 +565,140 @@ def test_build_sd_of_a_video_deleted_mid_encode_leaves_no_rendition(tmp_db, vide
     with pytest.raises(ValueError, match="deleted"):
         sd.build_sd(vid)
     assert list(videos_dir.glob("*.sd.mp4*")) == []
+
+
+
+# --- sd_audio: audio-only rebuild of an existing rendition -------------------
+
+def _ready_with_files(tmp_db, videos_dir):
+    vid = _done_video(tmp_db, _children(tmp_db), sd_ready=True)
+    (videos_dir / f"{vid}.mp4").write_bytes(b"src")
+    (videos_dir / f"{vid}.sd.mp4").write_bytes(b"old")
+    return vid
+
+
+SHAPE = (300.0, [("audio", "aac"), ("video", "h264")])
+
+
+def test_reaudio_cmd_copies_video_and_reencodes_source_audio(tmp_path, monkeypatch):
+    import sd
+    monkeypatch.setattr(sd, "audio_encoder", lambda: "aac_at")
+    cmd = sd.reaudio_cmd(tmp_path / "1.sd.mp4", tmp_path / "1.mp4", tmp_path / "out.part")
+    joined = " ".join(cmd)
+    assert cmd[cmd.index("-c:v") + 1] == "copy"
+    assert cmd[cmd.index("-c:a") + 1] == "aac_at"
+    assert "-map 0:v:0 -map 1:a:0?" in joined
+    assert cmd.index(str(tmp_path / "1.sd.mp4")) < cmd.index(str(tmp_path / "1.mp4"))
+    assert cmd[-1] == str(tmp_path / "out.part")
+
+
+def test_rebuild_sd_audio_swaps_in_a_matching_file(tmp_db, videos_dir, monkeypatch):
+    import sd
+    vid = _ready_with_files(tmp_db, videos_dir)
+    monkeypatch.setattr(sd, "audio_encoder", lambda: "aac_at")
+    monkeypatch.setattr(sd, "_stream_shape", lambda path: SHAPE)
+
+    def fake_run(cmd, **kw):
+        assert Path(cmd[-1]).name == f"{vid}.sd.mp4.audio.part"
+        Path(cmd[-1]).write_bytes(b"new")
+
+    monkeypatch.setattr(sd, "run_ffmpeg", fake_run)
+    result = sd.rebuild_sd_audio(vid)
+
+    assert (videos_dir / f"{vid}.sd.mp4").read_bytes() == b"new"
+    assert not (videos_dir / f"{vid}.sd.mp4.audio.part").exists()
+    assert tmp_db.get_video(vid)["sd_ready"] == 1
+    assert result["audio_encoder"] == "aac_at"
+
+
+@pytest.mark.parametrize("new_shape", [
+    (299.0, [("audio", "aac"), ("video", "h264")]),   # truncated
+    (300.0, [("video", "h264")]),                     # lost its audio
+])
+def test_rebuild_sd_audio_keeps_the_old_file_on_a_mismatch(tmp_db, videos_dir, monkeypatch, new_shape):
+    import sd
+    vid = _ready_with_files(tmp_db, videos_dir)
+    monkeypatch.setattr(sd, "audio_encoder", lambda: "aac_at")
+    monkeypatch.setattr(
+        sd, "_stream_shape", lambda path: new_shape if path.name.endswith(".part") else SHAPE
+    )
+    monkeypatch.setattr(sd, "run_ffmpeg", lambda cmd, **kw: Path(cmd[-1]).write_bytes(b"bad"))
+
+    with pytest.raises(ValueError):
+        sd.rebuild_sd_audio(vid)
+    assert (videos_dir / f"{vid}.sd.mp4").read_bytes() == b"old"
+    assert not (videos_dir / f"{vid}.sd.mp4.audio.part").exists()
+    assert tmp_db.get_video(vid)["sd_ready"] == 1
+
+
+def test_rebuild_sd_audio_skips_a_rendition_that_is_not_ready(tmp_db, videos_dir, monkeypatch):
+    import sd
+    vid = _done_video(tmp_db, _children(tmp_db), sd_ready=False)
+    monkeypatch.setattr(sd, "run_ffmpeg", lambda *a, **k: pytest.fail("must not encode"))
+    assert sd.rebuild_sd_audio(vid) == {"skipped": "no ready SD rendition"}
+
+
+def test_rebuild_sd_audio_refuses_without_aac_at(tmp_db, videos_dir, monkeypatch):
+    import sd
+    vid = _ready_with_files(tmp_db, videos_dir)
+    monkeypatch.setattr(sd, "audio_encoder", lambda: "aac")
+    monkeypatch.setattr(sd, "run_ffmpeg", lambda *a, **k: pytest.fail("must not encode"))
+    with pytest.raises(RuntimeError, match="aac_at"):
+        sd.rebuild_sd_audio(vid)
+    assert (videos_dir / f"{vid}.sd.mp4").read_bytes() == b"old"
+
+
+def test_rebuild_sd_audio_of_a_video_deleted_mid_encode_leaves_nothing(tmp_db, videos_dir, monkeypatch):
+    import sd
+    vid = _ready_with_files(tmp_db, videos_dir)
+    monkeypatch.setattr(sd, "audio_encoder", lambda: "aac_at")
+    monkeypatch.setattr(sd, "_stream_shape", lambda path: SHAPE)
+
+    def fake_run(cmd, **kw):
+        tmp_db.delete_video(vid)
+        (videos_dir / f"{vid}.sd.mp4").unlink()   # what the delete endpoint does
+        Path(cmd[-1]).write_bytes(b"new")
+
+    monkeypatch.setattr(sd, "run_ffmpeg", fake_run)
+    with pytest.raises(ValueError, match="deleted"):
+        sd.rebuild_sd_audio(vid)
+    assert list(videos_dir.glob("*.sd.mp4*")) == []
+
+
+def test_converter_dispatches_and_cleans_up_sd_audio(tmp_db, videos_dir, monkeypatch):
+    import converter
+    import sd
+    seen = []
+    monkeypatch.setattr(
+        sd, "rebuild_sd_audio",
+        lambda vid, on_progress=None, should_stop=None: seen.append(vid) or {"audio_encoder": "aac_at"},
+    )
+    tmp_db.enqueue_job("sd_audio", video_id=7, priority=50)
+    converter.run_job(tmp_db.claim_job())
+    assert seen == [7]
+    assert tmp_db.get_job(1)["status"] == "done"
+
+    part = sd.audio_part_path(7)
+    part.write_bytes(b"half")
+    converter.cleanup_orphan({"kind": "sd_audio", "video_id": 7})
+    assert not part.exists()
+
+
+def test_sd_reaudio_queues_ready_renditions_once(tmp_db, capsys):
+    import sd_reaudio
+    gid = _children(tmp_db)
+    ready = _done_video(tmp_db, gid, sd_ready=True)
+    done_already = _done_video(tmp_db, gid, sd_ready=True)
+    _done_video(tmp_db, gid, sd_ready=False)
+    tmp_db.enqueue_job("sd_audio", done_already, priority=50)
+    tmp_db.finish_job(tmp_db.claim_job()["id"], "done")
+
+    assert sd_reaudio.main(["sd_reaudio.py", "--dry-run"]) == 0
+    assert "1 SD rendition(s)" in capsys.readouterr().out
+    assert sd_reaudio.main(["sd_reaudio.py"]) == 0
+    assert "queued 1, already queued 0" in capsys.readouterr().out
+    assert sd_reaudio.main(["sd_reaudio.py"]) == 0
+    assert "queued 0, already queued 1" in capsys.readouterr().out
+    job = tmp_db.get_job(2)
+    assert (job["kind"], job["video_id"], job["priority"]) == ("sd_audio", ready, 50)
+    assert sd_reaudio.main(["sd_reaudio.py", "--bogus"]) == 2

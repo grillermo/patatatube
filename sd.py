@@ -78,6 +78,97 @@ def encode_cmd(src: Path, dst: Path) -> list[str]:
     ]
 
 
+def audio_part_path(video_id: int) -> Path:
+    """Separate from part_path so an `sd` and an `sd_audio` job for the same
+    video never write the same temp file."""
+    return VIDEOS_DIR / f"{sd_filename(video_id)}.audio.part"
+
+
+def reaudio_cmd(sd_file: Path, src: Path, dst: Path) -> list[str]:
+    """Keep the rendition's video, take fresh audio from the source download.
+
+    The source, not the rendition, so the new audio isn't a second lossy
+    generation. `1:a:0?` keeps a silent source silent."""
+    return [
+        FFMPEG_BIN, "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(sd_file), "-i", str(src),
+        "-map", "0:v:0", "-map", "1:a:0?",
+        "-c:v", "copy",
+        "-c:a", audio_encoder(), "-b:a", "128k", "-ac", "2",
+        "-movflags", "+faststart", "-f", "mp4", str(dst),
+    ]
+
+
+def _stream_shape(path: Path) -> tuple[float, list[tuple[str, str]]]:
+    """Duration plus the sorted (type, codec) of its audio/video streams."""
+    from downloader import _probe_media
+
+    probe = _probe_media(path)
+    streams = sorted(
+        (s.get("codec_type"), s.get("codec_name"))
+        for s in probe.get("streams", [])
+        if s.get("codec_type") in ("video", "audio")
+    )
+    return probe_duration(probe), streams
+
+
+# How far the rebuilt file's duration may drift from the old rendition's. The
+# audio comes from a different file (the source), so allow AAC priming and
+# end-padding differences, but nothing like a truncated encode.
+REAUDIO_DURATION_TOLERANCE = 0.5
+
+
+def rebuild_sd_audio(video_id: int, on_progress=None, should_stop=None) -> dict:
+    """Converter handler body for `sd_audio`: re-encode a ready rendition's
+    audio with audio_encoder() and swap it in, leaving its video untouched.
+
+    Renditions built before the aac_at switch can hold a native-aac frame that
+    cracks on the iPad 1 (see audio_encoder). `sd_ready` stays 1 throughout:
+    the old file plays until the instant it is replaced, and any failure,
+    including a result that doesn't match the old file, keeps it."""
+    video = db.get_video(video_id)
+    if not video or video.get("status") != "done" or not video.get("sd_ready"):
+        return {"skipped": "no ready SD rendition"}
+    encoder = audio_encoder()
+    if encoder != "aac_at":
+        # Re-encoding with the same native encoder would churn every file and
+        # fix nothing.
+        raise RuntimeError("aac_at is not available in this ffmpeg")
+    src = VIDEOS_DIR / (video.get("filename") or "")
+    if not video.get("filename") or not src.exists():
+        raise FileNotFoundError(f"source missing: {src}")
+    current = sd_path(video_id)
+    if not current.exists():
+        raise FileNotFoundError(f"SD rendition missing: {current}")
+
+    old_duration, old_streams = _stream_shape(current)
+    part = audio_part_path(video_id)
+    try:
+        run_ffmpeg(
+            reaudio_cmd(current, src, part),
+            duration=old_duration or None,
+            on_progress=on_progress,
+            should_stop=should_stop,
+        )
+        new_duration, new_streams = _stream_shape(part)
+        if new_streams != old_streams:
+            raise ValueError(f"streams changed: {old_streams} -> {new_streams}")
+        if abs(new_duration - old_duration) > REAUDIO_DURATION_TOLERANCE:
+            raise ValueError(f"duration changed: {old_duration:.2f}s -> {new_duration:.2f}s")
+        if db.get_video(video_id) is None:
+            raise ValueError(f"video {video_id} was deleted during its SD audio rebuild")
+        os.replace(part, current)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    if db.get_video(video_id) is None:
+        # Deleted between the check and the rename: the delete already swept
+        # videos/, so this file would be the one left behind.
+        current.unlink(missing_ok=True)
+        raise ValueError(f"video {video_id} was deleted during its SD audio rebuild")
+    return {"audio_encoder": encoder, "duration": round(new_duration, 3)}
+
+
 def _source_duration(path: Path) -> float | None:
     # downloader pulls in pybalt; only the converter process pays for it.
     from downloader import _probe_media

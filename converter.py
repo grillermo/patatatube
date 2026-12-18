@@ -61,9 +61,16 @@ def _handle_sd(job: dict, on_progress) -> None:
     sd.build_sd(job["video_id"], on_progress=on_progress, should_stop=_video_deleted(job))
 
 
+def _handle_sd_audio(job: dict, on_progress) -> dict:
+    return sd.rebuild_sd_audio(
+        job["video_id"], on_progress=on_progress, should_stop=_video_deleted(job)
+    )
+
+
 JOB_HANDLERS = {
     "normalize": _handle_normalize,
     "sd": _handle_sd,
+    "sd_audio": _handle_sd_audio,
 }
 
 
@@ -105,6 +112,8 @@ def cleanup_orphan(job: dict) -> None:
     try:
         if job["kind"] == "sd":
             sd.part_path(job["video_id"]).unlink(missing_ok=True)
+        elif job["kind"] == "sd_audio":
+            sd.audio_part_path(job["video_id"]).unlink(missing_ok=True)
         # normalize writes into the system temp dir, which the OS reaps.
     except Exception:  # noqa: BLE001
         traceback.print_exc()

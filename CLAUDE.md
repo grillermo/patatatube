@@ -293,6 +293,12 @@ clears `sd_ready` first to rebuild every rendition, not just missing ones). The 
 script is ES5 and swaps `src` on the one `<video>` element — iOS 5 only lets a
 tapped element keep playing, so reloading the page between videos would need a
 tap each time. Delete removes the `.sd.mp4` with the mp4.
+Renditions encode their audio with `aac_at` when ffmpeg has it
+(`sd.audio_encoder`): ffmpeg's native `aac` now and then writes a frame the
+iPad 1 decodes as a loud crack (video 629, 6:12.4, recorded off the jack).
+Job kind `sd_audio` (`sd.rebuild_sd_audio`, queued by `python sd_reaudio.py`)
+swaps new audio into an existing rendition without touching its video, keeping
+`sd_ready` and the old file unless the result matches it.
 Spec: `docs/superpowers/specs/2026-09-18-sd-page-design.md`.
 
 ### Send to Yoto

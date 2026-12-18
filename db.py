@@ -25,7 +25,7 @@ DEFAULT_UPLOAD_GROUP = "inbox"
 # DEFAULT_UPLOAD_GROUP, so renaming its label or reordering groups is harmless.
 SD_DEFAULT_GROUP = "children"
 
-JOB_KINDS = ("normalize", "sd")
+JOB_KINDS = ("normalize", "sd", "sd_audio")
 PRIORITY_INTERACTIVE = 0
 PRIORITY_BULK = 100
 
@@ -714,6 +714,23 @@ def sd_candidate_ids(group_id: int) -> list[int]:
     with _conn() as conn:
         rows = conn.execute(
             f"SELECT id {_SD_ELIGIBLE} AND sd_ready = 1 ORDER BY id", (group_id,)
+        ).fetchall()
+    return [row["id"] for row in rows]
+
+
+def sd_reaudio_ids() -> list[int]:
+    """Every ready SD rendition whose audio hasn't been rebuilt by a finished
+    `sd_audio` job yet, in any group (see sd_reaudio.py)."""
+    with _conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id FROM videos
+            WHERE status = 'done' AND sd_ready = 1
+              AND id NOT IN (
+                SELECT video_id FROM jobs WHERE kind = 'sd_audio' AND status = 'done'
+              )
+            ORDER BY id
+            """
         ).fetchall()
     return [row["id"] for row in rows]
 
