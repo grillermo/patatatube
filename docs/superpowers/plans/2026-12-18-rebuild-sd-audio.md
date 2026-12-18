@@ -1,7 +1,12 @@
 # Rebuild every /sd rendition's audio with aac_at
 
-Status: plan, not started. Written 2026-12-18, after `7f5a67e` switched new
-SD encodes to Apple's AAC encoder (`aac_at`).
+Status: **done 2026-12-18 (Plan A)**. Written the same day, after `7f5a67e`
+switched new SD encodes to Apple's AAC encoder (`aac_at`). The `sd_audio` job
+(`c718bc9`) rebuilt all 118 ready renditions in about 25 minutes (≈11 s each
+off the external volume, slower than the 5 s measured from the internal disk),
+none failed. Recorded off the iPad's jack, the rebuilt 629 played clean at 6:04
+and 6:12.4 twice, while the old file still cracked at 6:12.4 in the same
+session.
 
 ## Why
 
