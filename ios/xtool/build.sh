@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Build PatataTube with xtool (works on Linux). Writes an unsigned .ipa and
-# prints its path. Usage: ios/xtool/build.sh [debug|release]
+# prints its path. Usage: ios/xtool/build.sh [debug|release] [--sign]
+#
+# --sign also writes xtool/PatataTube-signed.ipa, signed with zsign using the
+# Apple Development .p12 and the team development profile kept outside the
+# repo in ~/.config/ios-signing (see README.md, Signing).
 #
 # Generates .gen/: an Info.plist without the $(VAR) placeholders Xcode fills
 # in, and the asset catalog's images as loose PNGs that Image("Logo") finds in
@@ -8,7 +12,15 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-config="${1:-release}"
+config=release
+sign=false
+for arg in "$@"; do
+  case "$arg" in
+    debug|release) config="$arg" ;;
+    --sign) sign=true ;;
+    *) echo "usage: $0 [debug|release] [--sign]" >&2; exit 2 ;;
+  esac
+done
 app="$here/../PatataTube"
 
 # Swift from swiftly. Its Ubuntu toolchain wants libncurses.so.6, which Arch
@@ -102,3 +114,11 @@ with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(full, os.path.join("Payload", os.path.relpath(full, root)))
 print(f"Wrote to {ipa}")
 PY
+
+if $sign; then
+  signing="$HOME/.config/ios-signing"
+  zsign -k "$signing/apple-development.p12" -p "$(cat "$signing/p12-password")" \
+    -m "$signing/profiles/com.patatatube.app.mobileprovision" \
+    -o "$here/xtool/PatataTube-signed.ipa" "$here/xtool/PatataTube.ipa"
+  echo "Signed: $here/xtool/PatataTube-signed.ipa"
+fi
