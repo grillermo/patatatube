@@ -255,7 +255,7 @@ end
 puts B.green("\n✓ Published #{B::APP_NAME} #{version} (#{tag})")
 puts "\n  Install / update on a device — open in Safari, tap Install:"
 puts B.bold("    #{INSTALL_URL}")
-puts "  Direct install link (for the ntfy tap target):"
+puts "  Direct install link (for the notification):"
 puts "    #{ITMS_URL}"
 if DEVLOG
   puts B.red(B.bold("\n  !  #{tag} is a DIAGNOSTICS build (DevLog)."))

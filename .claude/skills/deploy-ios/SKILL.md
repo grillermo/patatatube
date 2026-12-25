@@ -79,20 +79,28 @@ They appear under "What's new" on the install page.
 Read what changed (`git log --oneline $(git describe --tags --abbrev=0 --match 'patatatube-ota-v*' --match 'v[0-9]*')..HEAD`)
 and write 2–5 bullets from the iPad user's side. Skip backend-only and tooling commits.
 
-## After every deploy: ntfy
+## After every deploy: notify
 
-Send this once `./deploy` finishes, with the real version. Tapping the
-notification starts the install; the button opens the install page.
+Send this once `./deploy` finishes, with the real version; `./deploy` sends nothing itself.
+Tapping the notification starts the install (in a Claudio task, long press opens the task).
 
 ```bash
-sh ~/.claude/skills/ntfy/scripts/ntfy-send.sh -t "PatataTube" -T rocket \
-  -u 'itms-services://?action=download-manifest&url=https://files.chiq.me/files/patatatube-manifest.plist' \
-  -l https://files.chiq.me/files/patatatube-install.html -L "Install page" \
-  "PatataTube <version> is published — tap to install"
+~/.local/bin/claudio notify --title "PatataTube" \
+  --link 'itms-services://?action=download-manifest&url=https://files.chiq.me/files/patatatube-manifest.plist' --label "Install" \
+  --link https://files.chiq.me/files/patatatube-install.html --label "Install page" \
+  "PatataTube <version> is ready. Tap to install."
 ```
 
-On failure, send `-p high -T x "PatataTube deploy failed: <one-line reason>"`
-instead.
+On failure:
+
+```bash
+~/.local/bin/claudio notify --title "PatataTube" --failed \
+  --link https://files.chiq.me/files/patatatube-install.html --label "Install page" \
+  "PatataTube deploy failed: <one-line reason>"
+```
+
+In a Claudio deploy task "attached to this task's deploy push" is success. If the command fails,
+say so; don't use another channel.
 
 ## Diagnostics builds (`--devlog`)
 
