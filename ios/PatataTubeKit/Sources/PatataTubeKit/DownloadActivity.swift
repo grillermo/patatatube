@@ -1,4 +1,5 @@
 import Foundation
+import MediaCache
 
 public struct DownloadActivity: Equatable, Identifiable, Sendable {
     public let videoID: Int
@@ -6,9 +7,7 @@ public struct DownloadActivity: Equatable, Identifiable, Sendable {
     public let progress: Double
     public let transferredByteCount: Int64
     public let totalByteCount: Int64?
-    /// True for an entry restored from `PausedDownloadStore` rather than a live
-    /// transfer. Paused entries never enter `inFlight`, so they contribute
-    /// nothing to the speed meter.
+    /// True for a paused download. It contributes nothing to the speed meter.
     public let isPaused: Bool
 
     public init(
@@ -44,115 +43,16 @@ public struct DownloadCompletion: Codable, Equatable, Hashable, Identifiable, Se
     public var id: String { versionID.map { "\(videoID):\($0)" } ?? "\(videoID)" }
 }
 
-struct DownloadActivityAccumulator {
-    private let videoID: Int
-    private let versionID: Int?
-    private var totalByteCount: Int64?
-    private(set) var activity: DownloadActivity
-
-    init(videoID: Int, versionID: Int?, totalByteCount: Int64?) {
-        self.videoID = videoID
-        self.versionID = versionID
-        self.totalByteCount = totalByteCount
-        self.activity = DownloadActivity(
-            videoID: videoID,
-            versionID: versionID,
-            progress: 0,
-            transferredByteCount: 0,
-            totalByteCount: totalByteCount
+extension DownloadActivity {
+    init(_ download: MediaDownload) {
+        self.init(
+            videoID: MediaKey.videoId(of: download.key),
+            versionID: MediaKey.versionId(of: download.key),
+            progress: download.progress,
+            transferredByteCount: download.transferredByteCount,
+            totalByteCount: download.totalByteCount,
+            isPaused: download.isPaused
         )
-    }
-
-    mutating func record(
-        transferredByteCount: Int64,
-        progress: Double,
-        totalByteCount: Int64? = nil
-    ) {
-        let clampedTransferredByteCount = max(transferredByteCount, 0)
-        activity = DownloadActivity(
-            videoID: videoID,
-            versionID: versionID,
-            progress: min(max(progress, 0), 1),
-            transferredByteCount: clampedTransferredByteCount,
-            totalByteCount: totalByteCount ?? self.totalByteCount
-        )
-        self.totalByteCount = totalByteCount ?? self.totalByteCount
-    }
-}
-
-/// The in-flight download table, plus a cumulative byte counter derived from
-/// writes to it.
-///
-/// Exists so `CacheManager` gets a **monotonic** total for the speed meter
-/// without touching its ~19 `inFlight[key] = …` sites: `inFlight[key]?.record(…)`
-/// is a get-modify-set through this subscript, so the setter sees every
-/// progress update from the plain and segmented paths alike.
-///
-/// Removing a key contributes zero, so a finishing or cancelled download can
-/// never make the counter go down.
-struct InFlightActivities {
-    private(set) var cumulativeByteCount: Int64 = 0
-    private var storage: [String: DownloadActivityAccumulator] = [:]
-
-    /// Write tallies, kept so the speed meter's "always 0.0 MB/s" failure mode
-    /// can be attributed to a specific layer: no writes at all (nothing reaches
-    /// the table), writes that are all insert/remove transitions (every update
-    /// is skipped by the guard below), or deltas that are counted but never
-    /// read. All four are cheap `Int`s bumped under the caller's existing lock.
-    private(set) var writeCount: Int = 0
-    /// Writes where both sides were present, i.e. a real update.
-    private(set) var updateWriteCount: Int = 0
-    /// Updates whose delta was zero or negative — counted nothing.
-    private(set) var zeroDeltaCount: Int = 0
-    /// Writes skipped because the key was absent on one side (insert/remove).
-    private(set) var transitionCount: Int = 0
-
-    subscript(key: String) -> DownloadActivityAccumulator? {
-        get { storage[key] }
-        set {
-            // An absent -> present transition (a resumed segmented download,
-            // or one seeded from previously-streamed parts) must contribute
-            // zero here: `before` starting from an accumulator that already
-            // has non-zero bytes on disk is not "transferred" in this tick,
-            // and counting it produces a one-shot false speed spike. Only
-            // accumulate a delta when updating an existing key.
-            let before = storage[key]?.activity.transferredByteCount
-            let after = newValue?.activity.transferredByteCount
-            writeCount += 1
-            if let before, let after {
-                updateWriteCount += 1
-                let delta = max(after - before, 0)
-                if delta == 0 { zeroDeltaCount += 1 }
-                cumulativeByteCount += delta
-            } else {
-                transitionCount += 1
-                // Rare (once per download start/finish), so it is safe to log
-                // every one: this is where a path that only ever inserts and
-                // removes — never updating — would show up.
-                DevLog.event(.download, "inflight transition", [
-                    "key": key,
-                    "before": before.map(String.init) ?? "-",
-                    "after": after.map(String.init) ?? "-",
-                    "cumulative": "\(cumulativeByteCount)",
-                    "writes": "\(writeCount)",
-                ])
-            }
-            storage[key] = newValue
-        }
-    }
-
-    var values: Dictionary<String, DownloadActivityAccumulator>.Values { storage.values }
-
-    /// Counter snapshot for one `download` record. Cheap: five stored fields.
-    var counterMeta: [String: String] {
-        [
-            "cumulative": "\(cumulativeByteCount)",
-            "writes": "\(writeCount)",
-            "updates": "\(updateWriteCount)",
-            "zero_deltas": "\(zeroDeltaCount)",
-            "transitions": "\(transitionCount)",
-            "keys": "\(storage.count)",
-        ]
     }
 }
 
@@ -203,4 +103,21 @@ struct DownloadCompletionHistoryStore {
         guard let data = try? JSONEncoder().encode(entries) else { return }
         try? data.write(to: url, options: .atomic)
     }
+}
+
+/// The history behind a lock: downloads finish on background threads while
+/// the UI reads the list.
+final class DownloadCompletionHistory: @unchecked Sendable {
+    private let lock = NSLock()
+    private var store: DownloadCompletionHistoryStore
+
+    init(root: URL, fileManager: FileManager = .default) {
+        store = DownloadCompletionHistoryStore(root: root, fileManager: fileManager)
+    }
+
+    func record(_ entry: DownloadCompletion) { lock.withLock { store.record(entry) } }
+    func prune(_ isPlayable: (DownloadCompletion) -> Bool) -> [DownloadCompletion] {
+        lock.withLock { store.prune(isPlayable) }
+    }
+    func clear() { lock.withLock { store.clear() } }
 }

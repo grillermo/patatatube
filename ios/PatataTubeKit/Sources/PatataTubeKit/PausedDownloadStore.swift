@@ -1,12 +1,5 @@
 import Foundation
 
-/// Thrown by a download whose transfer was paused. Distinct from
-/// `CancellationError` so callers can tell "the user paused this, its partial
-/// bytes are still on disk" from "the user cancelled, everything was wiped".
-public struct DownloadPausedError: Error, Equatable, Sendable {
-    public init() {}
-}
-
 /// A download the user paused. Carries everything needed to restart the
 /// transfer.
 public struct PausedDownload: Codable, Equatable, Identifiable, Sendable {
@@ -46,8 +39,7 @@ public struct PausedDownload: Codable, Equatable, Identifiable, Sendable {
         self.totalByteCount = totalByteCount
     }
 
-    /// The `CacheManager` cache key, so this store is keyed exactly like
-    /// `inFlight`, `tasksByKey`, and `segmentedAttempts`.
+    /// The `CacheManager` cache key, see `MediaKey`.
     public var id: String { versionID.map { "\(videoID):\($0)" } ?? "\(videoID)" }
 }
 

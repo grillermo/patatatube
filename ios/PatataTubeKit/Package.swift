@@ -8,14 +8,14 @@ let package = Package(
         .library(name: "PatataTubeKit", targets: ["PatataTubeKit"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/swhitty/FlyingFox.git", .upToNextMajor(from: "0.20.0")),
+        // The playback and download cache, shared with Tele. It brings FlyingFox.
+        .package(url: "https://github.com/grillermo/media-cache.git", exact: "1.0.0"),
     ],
     targets: [
         .target(
             name: "PatataTubeKit",
             dependencies: [
-                .product(name: "FlyingFox", package: "FlyingFox"),
-                .product(name: "FlyingSocks", package: "FlyingFox"),
+                .product(name: "MediaCache", package: "media-cache"),
             ],
             // DevLog's instrumentation (DevLog.swift) is compiled out unless
             // DEVLOG is defined. Debug builds get it automatically so a plain
@@ -39,7 +39,6 @@ let package = Package(
         .testTarget(
             name: "PatataTubeKitTests",
             dependencies: ["PatataTubeKit"],
-            resources: [.copy("Fixtures")],
             swiftSettings: [.define("DEVLOG", .when(configuration: .debug))]
         ),
     ]

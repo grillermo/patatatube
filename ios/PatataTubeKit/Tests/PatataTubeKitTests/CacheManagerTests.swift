@@ -155,80 +155,6 @@ private func hangingRangeConfig() -> URLSessionConfiguration {
     return config
 }
 
-// Fails the first request for the 0-3 segment with a transport error, then
-// serves it correctly. Every other range succeeds on the first try. Models a
-// single transient network blip on one of several parallel segments.
-private final class SegmentBlipThenSucceedProtocol: URLProtocol {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var attemptsByRange: [String: Int] = [:]
-
-    static let total = 8
-
-    static func reset() {
-        lock.withLock { attemptsByRange = [:] }
-    }
-
-    static func attempts(forRange range: String) -> Int {
-        lock.withLock { attemptsByRange[range] ?? 0 }
-    }
-
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-    override func startLoading() {
-        guard let range = request.value(forHTTPHeaderField: "Range"),
-              range.hasPrefix("bytes=")
-        else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-            return
-        }
-        let bounds = range.dropFirst("bytes=".count).split(separator: "-")
-        guard bounds.count == 2,
-              let start = Int(bounds[0]),
-              let end = Int(bounds[1])
-        else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-            return
-        }
-        let attempt = Self.lock.withLock { () -> Int in
-            let next = (Self.attemptsByRange[range] ?? 0) + 1
-            Self.attemptsByRange[range] = next
-            return next
-        }
-        let body = Data((start...end).map { UInt8($0) })
-        let response = HTTPURLResponse(
-            url: request.url!,
-            statusCode: 206,
-            httpVersion: nil,
-            headerFields: [
-                "Accept-Ranges": "bytes",
-                "Content-Range": "bytes \(start)-\(end)/\(Self.total)",
-                "Content-Length": "\(body.count)",
-                "ETag": "\"blip\"",
-            ]
-        )!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        if range == "bytes=0-3" && attempt == 1 {
-            client?.urlProtocol(self, didLoad: body.prefix(1))
-            client?.urlProtocol(self, didFailWithError: NSError(
-                domain: NSURLErrorDomain,
-                code: URLError.networkConnectionLost.rawValue
-            ))
-            return
-        }
-        client?.urlProtocol(self, didLoad: body)
-        client?.urlProtocolDidFinishLoading(self)
-    }
-
-    override func stopLoading() {}
-}
-
-private func segmentBlipConfig() -> URLSessionConfiguration {
-    let config = URLSessionConfiguration.ephemeral
-    config.protocolClasses = [SegmentBlipThenSucceedProtocol.self]
-    return config
-}
-
 private func tempRoot() -> URL {
     FileManager.default.temporaryDirectory
         .appendingPathComponent("cache-\(UUID().uuidString)")
@@ -236,11 +162,6 @@ private func tempRoot() -> URL {
 
 @Suite(.serialized)
 struct CacheManagerTests {
-    private func splittingManager(root: URL, configuration: URLSessionConfiguration) -> CacheManager {
-        CacheManager(root: root, configuration: configuration, fileManager: .default,
-                     fetchTuning: DownloadTuning(minPiece: 1))
-    }
-
     @Test func localURLUsesIdAndMp4() {
         let manager = CacheManager(root: tempRoot(), configuration: rangeDownloadConfig())
         #expect(manager.localURL(for: 5).lastPathComponent == "5.mp4")
@@ -256,7 +177,7 @@ struct CacheManagerTests {
         #expect(manager.state(for: 11) == .cached)
         #expect(try Data(contentsOf: manager.localURL(for: 11)) == Data([0x00, 0x01, 0x02, 0x03]))
         await manager.settleStoreWork()
-        #expect(await manager.mediaStore.manifest(key: "11") == nil, "promotion removes the entry")
+        #expect(storedKeys(manager.videosRoot).isEmpty, "promotion removes the entry")
         #expect(manager.recentDownloads().map(\.videoID) == [11])
     }
 
@@ -307,7 +228,7 @@ struct CacheManagerTests {
             try await manager.download(id: 1, from: URL(string: "https://srv.test/x")!)
         }
         await manager.settleStoreWork()
-        #expect(await manager.mediaStore.manifest(key: "1") == nil)
+        #expect(storedKeys(manager.videosRoot).isEmpty)
         #expect(manager.resumeInterrupted() == [])
     }
 
@@ -333,71 +254,6 @@ struct CacheManagerTests {
         let requests = RangeDownloadProtocol.recordedRequests()
         #expect(requests.count == 3)
         #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer secret" })
-    }
-
-    @Test func fourStreamsSplitTheFileAndReassembleItsBytes() async throws {
-        let payload = Data((0..<23).map { UInt8($0) })
-        RangeDownloadProtocol.reset(payload: payload)
-        let manager = splittingManager(root: tempRoot(), configuration: rangeDownloadConfig())
-        try await manager.download(
-            id: 50, from: URL(string: "https://srv.test/videos/50/stream")!,
-            bearerToken: "secret", streamCount: 4
-        )
-        let requests = RangeDownloadProtocol.recordedRequests()
-        let ranges = requests.compactMap { $0.value(forHTTPHeaderField: "Range") }
-        #expect(ranges.first == "bytes=0-0")
-        #expect(Set(ranges.dropFirst().prefix(4)) == ["bytes=0-4", "bytes=5-10", "bytes=11-16", "bytes=17-22"])
-        #expect(requests.dropFirst().allSatisfy { $0.value(forHTTPHeaderField: "If-Range") == "\"test-video\"" })
-        #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer secret" })
-        #expect(try Data(contentsOf: manager.localURL(for: 50)) == payload)
-        #expect(manager.state(for: 50) == .cached)
-    }
-
-    @Test func rejectsServerThatIgnoresRangesWithoutPublishingAFile() async {
-        RangeDownloadProtocol.reset()
-        RangeDownloadProtocol.responseOverride = { request in
-            let data = Data("full body".utf8)
-            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
-                                    headerFields: ["Content-Length": "\(data.count)"])!, data)
-        }
-        let manager = CacheManager(root: tempRoot(), configuration: rangeDownloadConfig())
-        await #expect(throws: IdentityProbeError.invalid) {
-            try await manager.download(id: 51, from: URL(string: "https://srv.test/videos/51/stream")!, streamCount: 2)
-        }
-        #expect(manager.state(for: 51) == .notCached)
-        #expect(!FileManager.default.fileExists(atPath: manager.localURL(for: 51).path))
-    }
-
-    @Test func transientSegmentBlipRetriesAndCompletesDownload() async throws {
-        SegmentBlipThenSucceedProtocol.reset()
-        // minPiece 4: the 8-byte file splits into 0-3 and 4-7, and neither
-        // half is split again, so the retry of 0-3 cannot be stolen into 0-1.
-        let manager = CacheManager(root: tempRoot(), configuration: segmentBlipConfig(), fileManager: .default,
-                                   fetchTuning: DownloadTuning(minPiece: 4))
-        try await manager.download(id: 70, from: URL(string: "https://srv.test/videos/70/stream")!, streamCount: 2)
-        let expected = Data((0..<UInt8(SegmentBlipThenSucceedProtocol.total)).map { $0 })
-        #expect(try Data(contentsOf: manager.localURL(for: 70)) == expected)
-        #expect(manager.state(for: 70) == .cached)
-        // The 0-3 range blipped once and was retried in place; nothing had
-        // been committed, so the retry asks for the same range again.
-        #expect(SegmentBlipThenSucceedProtocol.attempts(forRange: "bytes=0-3") == 2)
-        #expect(SegmentBlipThenSucceedProtocol.attempts(forRange: "bytes=4-7") == 1)
-    }
-
-    @Test func aVideoWatchedToTheEndReadsAsCached() async throws {
-        let manager = CacheManager(root: tempRoot(), configuration: rangeDownloadConfig())
-        let body = sampleBody(10)
-        let generation = try await manager.mediaStore.open(key: "40", identity: MediaIdentity(etag: "\"w\"", totalByteCount: 10))
-        try await put(manager.mediaStore, key: "40", DownloadByteRange(start: 0, end: 9), generation: generation, from: body)
-        #expect(manager.state(for: 40) == .cached)
-    }
-
-    @Test func aPartlyWatchedVideoIsNotADownload() async throws {
-        let manager = CacheManager(root: tempRoot(), configuration: rangeDownloadConfig())
-        let generation = try await manager.mediaStore.open(key: "41", identity: MediaIdentity(etag: "\"w\"", totalByteCount: 10))
-        try await put(manager.mediaStore, key: "41", DownloadByteRange(start: 0, end: 4), generation: generation, from: sampleBody(10))
-        #expect(manager.state(for: 41) == .notCached)
-        #expect(manager.activeDownloads().isEmpty)
     }
 
     @Test func removeCachedDeletesOnlyRequestedVersion() throws {
@@ -431,15 +287,13 @@ struct CacheManagerTests {
 
     @Test func removeAllCachedDeletesVideosAndStoreEntriesKeepsPreviews() async throws {
         let root = tempRoot()
+        for key in ["23", "23:4", "24:1"] { try writeStoredEntry(key: key, root: root) }
         let manager = CacheManager(root: root, configuration: rangeDownloadConfig())
         let keep = ["23.preview.jpg", "poster.abc123.jpg", "24.mp4"]
         let remove = ["23.mp4", "23.v1.mp4", "23.v12.mp4"]
         for name in keep + remove {
             try Data([0x01]).write(to: root.appendingPathComponent(name))
         }
-        let identity = MediaIdentity(etag: "\"r\"", totalByteCount: 4)
-        for key in ["23", "23:4", "24:1"] { _ = try await manager.mediaStore.open(key: key, identity: identity) }
-
         manager.removeAllCached(id: 23)
         await manager.settleStoreWork()
 
@@ -449,9 +303,7 @@ struct CacheManagerTests {
         for name in keep {
             #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent(name).path), "should have kept \(name)")
         }
-        #expect(await manager.mediaStore.manifest(key: "23") == nil)
-        #expect(await manager.mediaStore.manifest(key: "23:4") == nil)
-        #expect(await manager.mediaStore.manifest(key: "24:1") != nil)
+        #expect(storedKeys(root) == ["24:1"])
         #expect(manager.state(for: 23) == .notCached)
     }
 
@@ -463,8 +315,8 @@ struct CacheManagerTests {
         for name in files {
             try Data("x".utf8).write(to: root.appendingPathComponent(name))
         }
+        try writeStoredEntry(key: "3", root: root)
         let manager = CacheManager(root: root)
-        _ = try await manager.mediaStore.open(key: "3", identity: MediaIdentity(etag: "\"c\"", totalByteCount: 4))
 
         manager.clearAllVideos()
         await manager.settleStoreWork()
@@ -475,7 +327,7 @@ struct CacheManagerTests {
         }
         #expect(remaining.contains("1.preview.jpg"))
         #expect(remaining.contains("poster.abc123.jpg"))
-        #expect(await manager.mediaStore.manifest(key: "3") == nil)
+        #expect(storedKeys(root).isEmpty)
     }
 
     @Test func showPosterStoreAndLookup() throws {

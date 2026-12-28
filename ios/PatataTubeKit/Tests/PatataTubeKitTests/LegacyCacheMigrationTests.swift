@@ -39,13 +39,14 @@ struct LegacyCacheMigrationTests {
         let converted = LegacyCacheMigration.run(videosRoot: videos, legacyStreamRoot: nil, now: Date())
 
         #expect(Set(converted) == ["5", "6:2"])
-        let manifests = MediaStore.loadManifests(storeRoot: MediaStore.storeRoot(videosRoot: videos))
-        let five = try #require(manifests.first { $0.key == "5" })
-        #expect(five.identity == nil)
-        #expect(five.committed.runs.isEmpty)
-        #expect(five.pin?.paused == true)
-        #expect(five.pin?.job.streamCount == 3)
-        #expect(five.pin?.job.previewURL == URL(string: "https://srv.test/p/5.jpg"))
+        #expect(storedKeys(videos) == ["5", "6:2"])
+        let five = try storedEntry(key: "5", root: videos)
+        #expect(five["identity"] == nil)
+        let pin = try #require(five["pin"] as? [String: Any])
+        #expect(pin["paused"] as? Bool == true)
+        let job = try #require(pin["job"] as? [String: Any])
+        #expect(job["streamCount"] as? Int == 3)
+        #expect(job["context"] as? [String: String] == ["previewURL": "https://srv.test/p/5.jpg"])
         #expect(PausedDownloadStore(root: videos).entries.isEmpty)
         // The HLS one is dropped and recorded for re-download, as before.
         #expect(PausedDownloadStore.droppedHLSVideoIDs(root: videos) == [7])
@@ -65,7 +66,7 @@ struct LegacyCacheMigrationTests {
         legacy.insert(paused(5, url: "https://srv.test/videos/5/stream"))
         _ = LegacyCacheMigration.run(videosRoot: videos, legacyStreamRoot: nil, now: Date())
         #expect(LegacyCacheMigration.run(videosRoot: videos, legacyStreamRoot: nil, now: Date()).isEmpty)
-        #expect(MediaStore.loadManifests(storeRoot: MediaStore.storeRoot(videosRoot: videos)).count == 1)
+        #expect(storedKeys(videos) == ["5"])
     }
 
     @Test func keepsALegacyEntryWhoseManifestCouldNotBeWritten() throws {
@@ -74,7 +75,7 @@ struct LegacyCacheMigrationTests {
         legacy.insert(paused(5, url: "https://srv.test/videos/5/stream"))
         legacy.insert(paused(6, url: "https://srv.test/videos/6/stream"))
         // A plain file where entry 5's directory belongs makes its write fail.
-        let storeRoot = MediaStore.storeRoot(videosRoot: videos)
+        let storeRoot = videos.appendingPathComponent(".store", isDirectory: true)
         try FileManager.default.createDirectory(at: storeRoot, withIntermediateDirectories: true)
         try Data("x".utf8).write(to: storeRoot.appendingPathComponent("5"))
 
