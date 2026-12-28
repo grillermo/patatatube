@@ -171,6 +171,7 @@ final class CacheStatisticsCollectorTests: XCTestCase {
         let tmp = makeRoot()
         defer { [videos, lists, tmp].forEach { try? fileManager.removeItem(at: $0) } }
         try write(videos.appendingPathComponent(".store/3/data.bin"))
+        try write(videos.appendingPathComponent(".finished/4.json"))
         let collector = CacheStatisticsCollector(
             videosRoot: videos,
             streamRoot: videos.appendingPathComponent(".store", isDirectory: true),

@@ -58,6 +58,9 @@ private final class RangeDownloadProtocol: URLProtocol {
     override func stopLoading() {}
 
     static func response(for request: URLRequest) throws -> (HTTPURLResponse, Data) {
+        // As the Python app answers, for a video Caddy does not find on disk:
+        // the cache then asks for byte 0.
+        if request.httpMethod == "HEAD" { return (jsonResponse(request.url!, status: 405), Data()) }
         if request.value(forHTTPHeaderField: "Range") == nil {
             let data = Data([0xAA, 0xBB])
             return (
@@ -252,7 +255,7 @@ struct CacheManagerTests {
                                    preview: URL(string: "https://example.test/videos/7/preview")!,
                                    bearerToken: "secret")
         let requests = RangeDownloadProtocol.recordedRequests()
-        #expect(requests.count == 3)
+        #expect(requests.map(\.httpMethod) == ["HEAD", "GET", "GET", "GET"], "size, byte 0, the video, the preview")
         #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer secret" })
     }
 

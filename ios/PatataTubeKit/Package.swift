@@ -9,7 +9,7 @@ let package = Package(
     ],
     dependencies: [
         // The playback and download cache, shared with Tele. It brings FlyingFox.
-        .package(url: "https://github.com/grillermo/media-cache.git", exact: "1.0.0"),
+        .package(url: "https://github.com/grillermo/media-cache.git", exact: "2.0.0"),
     ],
     targets: [
         .target(

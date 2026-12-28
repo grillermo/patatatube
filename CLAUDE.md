@@ -563,13 +563,17 @@ logged in.
   playhead, or starts its own playback fetcher, which parks 32 MB ahead of
   what was sent (its claim is then *idle*, and a download may take over the
   rest). A download pins the entry and keeps `streamCount` fetchers on the
-  holes (`DownloadJobRunner`); **pause** cancels them and keeps the committed
+  holes (`DownloadJobRunner`). Fetchers ask for 4 MB at a time, and seeking,
+  closing or pausing lets the piece on its way finish (up to 10 s), so no byte
+  is fetched twice. **pause** keeps the committed
   ranges and the gate permit, **resume** refills the holes, **cancel** unpins
   and deletes once no player response still reads the entry. Whatever closes
   the last hole — a download or watching — renames `data.bin` to
   `videos/<id>.mp4`, so a video watched to the end *is* a download. Unpinned
   partial entries are LRU-evicted under 50 GB; pinned ones and finished mp4s
-  never. `DownloadManager` keeps only the synchronous UI mirror and sends store
+  never. `videos/.finished/<key>.json` records each finished mp4 (ETag,
+  downloaded or only watched). The package's `MediaCachePolicy` options are
+  Tele's; PatataTube passes none. `DownloadManager` keeps only the synchronous UI mirror and sends store
   writes through one serial queue (`settleStoreWork()` waits for it). First
   launch of 2.9 deletes `Caches/stream`, segmented part files and `.resume`
   files, and turns 2.8 paused downloads into paused entries that restart
