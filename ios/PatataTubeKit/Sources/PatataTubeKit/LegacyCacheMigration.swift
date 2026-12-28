@@ -1,4 +1,5 @@
 import Foundation
+import MediaCache
 
 /// 2.8 → 2.9: the stream cache, segmented part files and `.resume` files
 /// are gone; paused downloads become paused, pinned store entries that
@@ -23,37 +24,25 @@ enum LegacyCacheMigration {
         // CacheManager.removeLegacyHLSPackages, exactly as before.
         var legacy = PausedDownloadStore(root: videosRoot)
         guard !legacy.entries.isEmpty else { return [] }
-        let storeRoot = MediaStore.storeRoot(videosRoot: videosRoot)
         var converted: [String] = []
         for paused in legacy.entries {
             let key = paused.id
-            let finished = videosRoot.appendingPathComponent(MediaKey.finishedFilename(key))
-            guard !fm.fileExists(atPath: finished.path),
-                  MediaStore.readManifest(storeRoot: storeRoot, key: key) == nil
-            else {
-                legacy.remove(key)  // nothing left to convert for this one
-                continue
-            }
-            let manifest = MediaEntryManifest(
-                key: key,
-                identity: nil,
-                committed: ByteRangeSet(),
-                pin: PinState(
-                    job: DownloadJobParameters(
-                        remoteURL: paused.remoteURL,
-                        streamCount: paused.streamCount,
-                        previewURL: paused.previewURL,
-                        showPosterKey: paused.showPosterKey,
-                        showPosterURL: paused.showPosterURL
-                    ),
-                    paused: true
-                ),
-                lastAccess: now
-            )
             // A failed write keeps its legacy entry, so the next launch retries.
-            guard (try? MediaStore.writeManifest(manifest, storeRoot: storeRoot)) != nil else { continue }
+            guard let added = try? MediaStore.addPausedDownload(
+                key: key,
+                job: DownloadJobParameters(
+                    remoteURL: paused.remoteURL,
+                    streamCount: paused.streamCount,
+                    context: DownloadExtras(
+                        preview: paused.previewURL,
+                        showPosterKey: paused.showPosterKey,
+                        showPoster: paused.showPosterURL
+                    ).context
+                ),
+                videosRoot: videosRoot, layout: MediaKey.layout, now: now
+            ) else { continue }
             legacy.remove(key)
-            converted.append(key)
+            if added { converted.append(key) }
         }
         DevLog.event(.download, "legacy paused downloads carried over", [
             "keys": converted.joined(separator: ","),

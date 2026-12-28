@@ -11,25 +11,6 @@ private func temporaryRoot() throws -> URL {
 
 @Suite("Download activity")
 struct DownloadActivityTests {
-    @Test func recordsDownloadProgressAndTransferredBytes() {
-        var accumulator = DownloadActivityAccumulator(
-            videoID: 7,
-            versionID: 2,
-            totalByteCount: 10_000
-        )
-        accumulator.record(
-            transferredByteCount: 2_000,
-            progress: 0.2
-        )
-        accumulator.record(
-            transferredByteCount: 5_000,
-            progress: 0.5
-        )
-
-        #expect(accumulator.activity.transferredByteCount == 5_000)
-        #expect(accumulator.activity.progress == 0.5)
-    }
-
     @Test func historyKeepsNewestThreeAndReloads() throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }

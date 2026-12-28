@@ -1,4 +1,5 @@
 import Foundation
+import MediaCache
 
 /// One row in the Settings statistics section. `budgetBytes` is non-nil only
 /// for the derived `proxy.total` row, which has an enforced LRU cap.

@@ -131,8 +131,10 @@ Getting `DEVLOG` set is the fiddly part, and it is deliberately independent of
 - **Debug** (Xcode Run, Simulator): on automatically. The app target gets it
   from `settings.configs.Debug` in `project.yml`; **PatataTubeKit gets it from
   its own `Package.swift`** — an Xcode project-level setting does not reach
-  SwiftPM package targets, and most instrumented code (`CacheManager`,
-  `StreamProxy`) lives in the package. Both are needed.
+  SwiftPM package targets, and most instrumented code lives in the package.
+  Both are needed. The cache's own records come from the media-cache package,
+  which needs no flag: `DevLog` is installed as its logger only when `DEVLOG`
+  is on.
 - **Release**: off, unless built via `./deploy --devlog` (`--instrumented` is
   the old name, still accepted), which passes
   `SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) DEVLOG'` on the
@@ -537,8 +539,19 @@ logged in.
   full-screen player when `PlaybackSource.airPlayRouteActive`. It is the MP4 `stream` URL, the only source there is. A route change mid-video swaps the item in place
   (`VideoPlayerView.switchSourceForAirPlay`). Every other item stays on the
   device and mirroring shows it; the audio queue never uses `airplay_mp4`.
+- **The cache lives in another repository.** `MediaStore`, `StreamProxy`,
+  `DownloadJobRunner` and `DownloadManager` are the package
+  [`media-cache`](https://github.com/grillermo/media-cache) (`~/c/media-cache`),
+  shared with Tele and pinned to an exact version in
+  `ios/PatataTubeKit/Package.swift`. Fix cache bugs there, tag a new version,
+  raise it here, and run `swift package resolve` in `ios/PatataTubeKit` and
+  `ios/xtool`. **That repository is public.** PatataTubeKit's `CacheManager` is
+  a thin layer over `DownloadManager`: video numbers to text keys (`MediaKey`),
+  previews, posters and old releases' leftovers. `VideoRequests` builds the
+  cache's requests and `DevLogMediaCacheLogger` sends its log to `DevLog`.
+  Keys and file names are on people's phones: `StoredDownloadsUpgradeTests`.
 - **Playback and downloads share one per-video store.** `MediaStore`
-  (PatataTubeKit) keeps one entry per cache key under
+  (MediaCache) keeps one entry per cache key under
   `Documents/videos/.store/<key>/`: a sparse `data.bin` plus `entry.json`
   (ETag, size, committed ranges, pin/paused, last access), and in memory the
   **claims** — ranges a fetcher is downloading right now. Claims never
@@ -556,7 +569,7 @@ logged in.
   the last hole — a download or watching — renames `data.bin` to
   `videos/<id>.mp4`, so a video watched to the end *is* a download. Unpinned
   partial entries are LRU-evicted under 50 GB; pinned ones and finished mp4s
-  never. `CacheManager` keeps only the synchronous UI mirror and sends store
+  never. `DownloadManager` keeps only the synchronous UI mirror and sends store
   writes through one serial queue (`settleStoreWork()` waits for it). First
   launch of 2.9 deletes `Caches/stream`, segmented part files and `.resume`
   files, and turns 2.8 paused downloads into paused entries that restart
