@@ -33,8 +33,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/grillermo/media-cache.git",
       "state" : {
-        "revision" : "6fb1c633a32d31fc422733f0088221408f6048c8",
-        "version" : "1.0.0"
+        "revision" : "7ffb142a5915a8bce94feef493fcbb3e70aef136",
+        "version" : "2.0.0"
       }
     },
     {
