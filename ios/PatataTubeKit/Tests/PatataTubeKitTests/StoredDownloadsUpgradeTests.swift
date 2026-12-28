@@ -28,7 +28,11 @@ private final class UpgradeProtocol: URLProtocol {
         var body = Data("jpg".utf8)
         var status = 200
         var headers: [String: String] = [:]
-        if let range = request.value(forHTTPHeaderField: "Range") {
+        if request.httpMethod == "HEAD" {
+            // As Caddy answers for a video that is on disk.
+            body = Data()
+            headers = ["Accept-Ranges": "bytes", "ETag": "\"test-video\"", "Content-Length": "\(payload.count)"]
+        } else if let range = request.value(forHTTPHeaderField: "Range") {
             let bounds = range.dropFirst("bytes=".count).split(separator: "-").compactMap { Int($0) }
             body = payload.subdata(in: bounds[0]..<(bounds[1] + 1))
             status = 206
@@ -80,7 +84,7 @@ struct StoredDownloadsUpgradeTests {
 
         #expect(try Data(contentsOf: manager.localURL(for: 901, versionId: 2)) == Data("0123456789".utf8))
         let requests = UpgradeProtocol.recorded(path: path)
-        #expect(requests.map { $0.value(forHTTPHeaderField: "Range") } == ["bytes=0-0", "bytes=4-9"])
+        #expect(requests.map { $0.value(forHTTPHeaderField: "Range") } == [nil, "bytes=4-9"])
         #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer tok" })
         #expect(manager.cachedPreviewURL(for: 901, path: "https://srv.test/p/901.jpg") != nil)
     }
@@ -97,7 +101,7 @@ struct StoredDownloadsUpgradeTests {
         }
         #expect(try Data(contentsOf: manager.localURL(for: 902)) == Data("0123456789".utf8))
         #expect(UpgradeProtocol.recorded(path: path).map { $0.value(forHTTPHeaderField: "Range") }
-            == ["bytes=0-0", "bytes=4-9"])
+            == [nil, "bytes=4-9"])
     }
 
     @Test func aPartlyWatchedVideoKeepsItsBytes() async throws {
@@ -109,7 +113,7 @@ struct StoredDownloadsUpgradeTests {
         #expect(manager.activeDownloads().isEmpty)
         try await manager.download(id: 903, from: URL(string: "https://srv.test\(path)")!)
         #expect(UpgradeProtocol.recorded(path: path).map { $0.value(forHTTPHeaderField: "Range") }
-            == ["bytes=0-0", "bytes=4-9"])
+            == [nil, "bytes=4-9"])
     }
 
     @Test func keysAndFileNamesHaveNotChanged() {

@@ -162,7 +162,9 @@ public actor CacheStatisticsCollector {
         )) ?? []
 
         for entry in entries {
-            if entry.lastPathComponent == ".store" { continue }
+            // The cache package's own folders: partial videos, counted as
+            // proxy.mp4, and one small record per complete video.
+            if [".store", ".finished"].contains(entry.lastPathComponent) { continue }
             let isDirectory = (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory ?? false
             let bytes = recursiveSize(of: entry)
 

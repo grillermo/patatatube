@@ -1,5 +1,5 @@
 {
-  "originHash" : "badd05eb4c4bc0f2560d37806a445c199c17036dfcd6fcc20edd41abc5e34363",
+  "originHash" : "ebc51d6d4cc4007db49023168bfa134886da08a9e74a0fb5222a3244eade0f09",
   "pins" : [
     {
       "identity" : "flyingfox",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/grillermo/media-cache.git",
       "state" : {
-        "revision" : "6fb1c633a32d31fc422733f0088221408f6048c8",
-        "version" : "1.0.0"
+        "revision" : "7ffb142a5915a8bce94feef493fcbb3e70aef136",
+        "version" : "2.0.0"
       }
     }
   ],
