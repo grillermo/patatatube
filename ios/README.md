@@ -273,7 +273,7 @@ On first launch grid is empty / errors — need server config:
   interaction, polling, and task cancellation. Run it from `ios/PatataTube`
   with `xcodebuild test -project PatataTube.xcodeproj -scheme PatataTube
   -destination 'platform=iOS Simulator,name=iPhone 16e,OS=26.3.1'`.
-- `PatataTubeKit` (Sources/PatataTubeKit) is a local SwiftPM package with the networking/cache/model logic — build it standalone with `swift build` inside `ios/PatataTubeKit` if isolating a bug there.
+- `PatataTubeKit` (Sources/PatataTubeKit) is a local SwiftPM package with the networking/cache/model logic — build it standalone with `swift build` inside `ios/PatataTubeKit` if isolating a bug there. The playback and download cache is a separate package, https://github.com/grillermo/media-cache.
 
 ### Player orientation lock
 
