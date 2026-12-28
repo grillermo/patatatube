@@ -338,6 +338,8 @@ The `groups` table is the source of truth for video groups. The iOS app's root r
 
 Adding a group is `POST /api/groups`. Deleting one is `DELETE /api/groups/{id}` (the card's `⋯` menu → Delete group): its videos are **moved into the inbox**, never deleted, and if `/sd` was playing it, `sd_state` falls back to no group. The inbox itself can't be deleted (409), and with no inbox at all every delete is refused, since there'd be nowhere to put the videos.
 
+**Group order is saved whole, by `PUT /api/groups/order {"ids": [...]}`** (`db.set_group_order`, one transaction): unknown or repeated ids are a 400 that writes nothing, and a group missing from the list (created on another device meanwhile) goes after the listed ones. Positions become 0..n-1, so new groups still append. On iOS a card is long-pressed and dropped on another card to take its place, or on the New Group tile to go last. `GroupStore.reorder` applies the same rule locally and rewrites `position`, because the mirror is sorted by it. `GroupsView.move` sends quick drags one after another so an older order can't land last.
+
 **Group covers can be generated pixel art (PixelLab).** `POST /api/icons/generate
 {"prompt"}` calls PixelLab's Pixen model (`pixellab.py`, `PIXELLABS_API_TOKEN`,
 the same call yosubee makes) and waits ~30-40s for a 64x64 PNG, saved as

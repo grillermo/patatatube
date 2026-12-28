@@ -191,6 +191,17 @@ public final class APIClient: VideoAPI, @unchecked Sendable {
         catch { throw APIError.decoding(String(describing: error)) }
     }
 
+    /// Saves the whole display order in one write. Answers with every group as
+    /// the server now orders them, including any missing from `ids`.
+    public func setGroupOrder(_ ids: [Int]) async throws -> [VideoGroup] {
+        let data = try await authedRequest("api/groups/order", method: "PUT", body: ["ids": ids])
+        struct Envelope: Decodable { let groups: [VideoGroup] }
+        do {
+            return try Self.makeDecoder().decode(Envelope.self, from: data)
+                .groups.sorted { $0.position < $1.position }
+        } catch { throw APIError.decoding(String(describing: error)) }
+    }
+
     /// The server moves the group's videos into the inbox before deleting it,
     /// and refuses (409) to delete the inbox itself.
     public func deleteGroup(id: Int) async throws {

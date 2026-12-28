@@ -76,6 +76,34 @@ public final class GroupStore: ObservableObject, @unchecked Sendable {
         persist()
     }
 
+    /// Optimistic local reorder, same contract as `setDisplayTitles`. Rewrites
+    /// `position` along with the array, since the mirror is sorted by it on the
+    /// next launch. Follows the server's rule (`db.set_group_order`): a group
+    /// missing from `ids` goes after the listed ones. Unknown ids are ignored.
+    public func reorder(_ ids: [Int]) {
+        let listed = ids.compactMap { group(id: $0) }
+        let rest = groups.filter { !ids.contains($0.id) }
+        let reordered = (listed + rest).enumerated().map { $1.withPosition($0) }
+        guard reordered != groups else { return }
+        groups = reordered
+        persist()
+    }
+
+    /// Moves a group to the place `target` holds now, shifting the ones in
+    /// between, or to the end when `target` is nil. Returns the new order to
+    /// send to the server, or nil when nothing moved.
+    public func move(id: Int, to target: Int?) -> [Int]? {
+        var ids = groups.map(\.id)
+        guard let last = ids.last,
+              let from = ids.firstIndex(of: id),
+              let to = ids.firstIndex(of: target ?? last),
+              from != to else { return nil }
+        ids.remove(at: from)
+        ids.insert(id, at: to)
+        reorder(ids)
+        return ids
+    }
+
     private func persist() {
         if let data = try? JSONEncoder().encode(groups) {
             defaults.set(data, forKey: Self.defaultsKey)

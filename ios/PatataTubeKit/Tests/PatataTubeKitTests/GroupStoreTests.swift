@@ -29,6 +29,53 @@ final class GroupStoreTests: XCTestCase {
         XCTAssertEqual(store.groups.map(\.id), [1, 2])
     }
 
+    private func orderedStore(_ defaults: UserDefaults) -> GroupStore {
+        let store = GroupStore(defaults: defaults)
+        store.apply((1...4).map {
+            VideoGroup(id: $0, name: "g\($0)", label: "G\($0)", emoji: "🧒", position: $0 * 10,
+                       displayTitles: true, rememberPosition: true, description: "d",
+                       unreadCount: 3, iconUrl: "/i.png")
+        })
+        return store
+    }
+
+    func testMoveTakesTheTargetsPlaceInBothDirections() {
+        let store = orderedStore(makeDefaults())
+        XCTAssertEqual(store.move(id: 1, to: 3), [2, 3, 1, 4])
+        XCTAssertEqual(store.move(id: 4, to: 2), [4, 2, 3, 1])
+        XCTAssertEqual(store.groups.map(\.id), [4, 2, 3, 1])
+        XCTAssertEqual(store.groups.map(\.position), [0, 1, 2, 3])
+    }
+
+    func testMoveWithoutATargetGoesToTheEnd() {
+        let store = orderedStore(makeDefaults())
+        XCTAssertEqual(store.move(id: 2, to: nil), [1, 3, 4, 2])
+        XCTAssertNil(store.move(id: 2, to: nil))
+    }
+
+    func testMoveIgnoresItselfAndUnknownIDs() {
+        let store = orderedStore(makeDefaults())
+        XCTAssertNil(store.move(id: 1, to: 1))
+        XCTAssertNil(store.move(id: 99, to: 1))
+        XCTAssertNil(store.move(id: 1, to: 99))
+        XCTAssertEqual(store.groups.map(\.id), [1, 2, 3, 4])
+    }
+
+    func testReorderSurvivesTheMirrorAndKeepsTheOtherFields() {
+        let defaults = makeDefaults()
+        let store = orderedStore(defaults)
+        let before = store.group(id: 4)
+        store.reorder([4, 3, 2, 1])
+        XCTAssertEqual(GroupStore(defaults: defaults).groups.map(\.id), [4, 3, 2, 1])
+        XCTAssertEqual(store.group(id: 4), before?.withPosition(0))
+    }
+
+    func testReorderKeepsMissingGroupsLastAndIgnoresUnknownIDs() {
+        let store = orderedStore(makeDefaults())
+        store.reorder([4, 99, 3])
+        XCTAssertEqual(store.groups.map(\.id), [4, 3, 1, 2])
+    }
+
     func testApplyDropsGroupsTheServerNoLongerHas() {
         let defaults = makeDefaults()
         let store = GroupStore(defaults: defaults)

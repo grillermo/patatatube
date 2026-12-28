@@ -98,6 +98,10 @@ On first launch grid is empty / errors — need server config:
 - [ ] Tab bar shows Videos / TV / Movies; Videos opens on the four group cards
       (Children, Adults, Anabel, ASMR) and ASMR is empty until something is
       moved into it.
+- [ ] Long-press a group card and drop it on another: it takes that place and
+      the order survives a relaunch and shows on the other device. Dropped on
+      New Group it goes last. Tapping a card and its `⋯` menu still work. With
+      the server unreachable the card goes back and "Couldn't save" appears.
 - [ ] Tapping a group opens that group's grid; search only appears there, not on
       the group screen.
 - [ ] Force-quit inside a group (and inside a show under TV) and relaunch: the

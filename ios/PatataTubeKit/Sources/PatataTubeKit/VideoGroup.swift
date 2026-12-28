@@ -88,5 +88,11 @@ public struct VideoGroup: Codable, Identifiable, Hashable, Sendable {
                    description: description, unreadCount: unreadCount, iconUrl: url)
     }
 
+    public func withPosition(_ position: Int) -> VideoGroup {
+        VideoGroup(id: id, name: name, label: label, emoji: emoji, position: position,
+                   displayTitles: displayTitles, rememberPosition: rememberPosition,
+                   description: description, unreadCount: unreadCount, iconUrl: iconUrl)
+    }
+
     public var feed: Feed { .group(id: id) }
 }

@@ -206,6 +206,18 @@ struct APIClientTests {
             #expect(group.emoji == "🧒")
         }
 
+        @Test func setGroupOrderPutsTheIdsAndReturnsTheSavedOrder() async throws {
+            MockURLProtocol.handler = { req in
+                #expect(req.url?.path == "/api/groups/order")
+                #expect(req.httpMethod == "PUT")
+                #expect(req.value(forHTTPHeaderField: "Authorization") != nil)
+                let json = try JSONSerialization.jsonObject(with: req.httpBodyData()) as! [String: Any]
+                #expect(json["ids"] as? [Int] == [2, 1])
+                return (jsonResponse(req.url!), #"{"groups":[{"id":2,"name":"b","label":"B","emoji":null,"position":0},{"id":1,"name":"a","label":"A","emoji":null,"position":1}]}"#.data(using: .utf8)!)
+            }
+            #expect(try await makeClient().setGroupOrder([2, 1]).map(\.id) == [2, 1])
+        }
+
         @Test func uploadReturnsNewId() async throws {
             MockURLProtocol.handler = { req in
                 #expect(req.url?.path == "/upload")

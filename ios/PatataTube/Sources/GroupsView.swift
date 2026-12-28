@@ -1,9 +1,11 @@
 // ios/PatataTube/Sources/GroupsView.swift
 import SwiftUI
+import UniformTypeIdentifiers
 import PatataTubeKit
 
 /// Root of the app: one poster card per group (2:3, adaptive 160pt columns).
-/// Tapping pushes that group's grid.
+/// Tapping pushes that group's grid; a long press picks a card up to drop it on
+/// another one's place.
 ///
 /// Cards issue no requests: art is the emoji the group mirror holds, and a
 /// group without one shows a placeholder tile.
@@ -21,6 +23,13 @@ struct GroupsView: View {
     @State private var creating = false
     @State private var deleting: EditingGroup?
     @State private var generatingIcon: EditingGroup?
+    /// The tile a dragged card is over right now.
+    @State private var dropSlot: DropSlot?
+    /// The latest order write, the number still unfinished, and the order the
+    /// server is known to have. See `move`.
+    @State private var orderWrite: Task<Void, Never>?
+    @State private var pendingOrderWrites = 0
+    @State private var savedOrder: [Int] = []
 
     private let columns = [GridItem(.adaptive(minimum: 160), spacing: 16)]
 
@@ -171,6 +180,41 @@ struct GroupsView: View {
         }
     }
 
+    /// Optimistic like `save`: the cards move at once, a failed write puts them
+    /// back. `target` nil means the end of the list.
+    ///
+    /// Each write carries the whole order, so quick drags are sent one after
+    /// another: in parallel, an older order could land last and win. Only when
+    /// the last one is done does the screen settle on what the server has,
+    /// so an earlier failure doesn't undo a later drag.
+    private func move(_ id: Int, to target: Int?) -> Bool {
+        let before = groups.groups.map(\.id)
+        let moved = withAnimation { groups.move(id: id, to: target) }
+        guard let ids = moved else { return false }
+        if pendingOrderWrites == 0 { savedOrder = before }
+        pendingOrderWrites += 1
+        let earlier = orderWrite
+        orderWrite = Task {
+            await earlier?.value
+            var failed = false
+            do {
+                savedOrder = try await model.api.setGroupOrder(ids).map(\.id)
+            } catch {
+                failed = true
+                saveError = error.localizedDescription
+            }
+            pendingOrderWrites -= 1
+            guard pendingOrderWrites == 0 else { return }
+            withAnimation { groups.reorder(savedOrder) }
+            // The server refuses an order naming a group deleted on another
+            // device; without a fresh list every further drag would fail too.
+            if failed, let remote = try? await model.api.groups(), pendingOrderWrites == 0 {
+                groups.apply(remote)
+            }
+        }
+        return true
+    }
+
     /// A group is server-owned, so this one isn't optimistic: there is no id to
     /// mirror until the POST answers with the row. On success the whole list is
     /// re-fetched rather than appended locally, so `position` matches what the
@@ -247,6 +291,11 @@ struct GroupsView: View {
                     }
             }
             .buttonStyle(.plain)
+            .contentShape(.dragPreview, RoundedRectangle(cornerRadius: 8))
+            // On the link, not the whole card, so a long press on the menu
+            // stays the menu's.
+            .draggable(GroupDragItem(groupID: group.id))
+            .overlay { dropHighlight(.group(group.id)) }
             .overlay(alignment: .topTrailing) {
                 // The corner belongs to the menu alone. Color.clear with a
                 // content shape is hit-testable, so it swallows the taps that
@@ -261,11 +310,36 @@ struct GroupsView: View {
             Text(group.label)
                 .font(.subheadline).lineLimit(1)
         }
+        .dropDestination(for: GroupDragItem.self) { items, _ in
+            guard let item = items.first else { return false }
+            return move(item.groupID, to: group.id)
+        } isTargeted: { setTargeted($0, .group(group.id)) }
+    }
+
+    /// Outlines the tile whose place the dragged card would take.
+    @ViewBuilder
+    private func dropHighlight(_ slot: DropSlot) -> some View {
+        if dropSlot == slot {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(Color.accentColor, lineWidth: 4)
+                .allowsHitTesting(false)
+        }
+    }
+
+    /// Entering one tile can be reported before leaving the previous one, so
+    /// leaving only clears its own slot.
+    private func setTargeted(_ targeted: Bool, _ slot: DropSlot) {
+        if targeted {
+            dropSlot = slot
+        } else if dropSlot == slot {
+            dropSlot = nil
+        }
     }
 
     /// Last tile in the grid, shaped like the group cards so the row stays
     /// even. A toolbar button was the alternative; this sits where the user is
     /// already looking when they notice the group they want is missing.
+    /// It can't be dragged; a card dropped on it goes to the end of the list.
     private var createCard: some View {
         Button { creating = true } label: {
             VStack(alignment: .leading, spacing: 6) {
@@ -283,12 +357,17 @@ struct GroupsView: View {
                                 style: StrokeStyle(lineWidth: 2, dash: [6, 5])
                             )
                     }
+                    .overlay { dropHighlight(.end) }
                 Text("New Group")
                     .font(.subheadline).lineLimit(1)
                     .foregroundStyle(.secondary)
             }
         }
         .buttonStyle(.plain)
+        .dropDestination(for: GroupDragItem.self) { items, _ in
+            guard let item = items.first else { return false }
+            return move(item.groupID, to: nil)
+        } isTargeted: { setTargeted($0, .end) }
     }
 
     private func menu(for group: VideoGroup) -> some View {
@@ -563,6 +642,22 @@ private struct DescriptionGroupView: View {
             focused = true
         }
     }
+}
+
+/// What a card carries while it is dragged. Its own type rather than a bare
+/// string, so text dragged in from another app is never taken for a group.
+private struct GroupDragItem: Codable, Transferable {
+    let groupID: Int
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: .json)
+    }
+}
+
+/// Where a dragged card can land: on a group's place, or at the end.
+private enum DropSlot: Equatable {
+    case group(Int)
+    case end
 }
 
 /// `sheet(item:)` needs an Identifiable, and conforming `String` itself would
