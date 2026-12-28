@@ -847,6 +847,33 @@ def test_create_group_rejects_a_duplicate_or_blank_name(client, auth_headers):
     ).status_code == 400
 
 
+def test_group_order_is_saved_and_returned(client, auth_headers):
+    a, b, c, d = [g["id"] for g in client.get("/api/groups").json()["groups"]]
+    resp = client.put("/api/groups/order", json={"ids": [c, a, d]}, headers=auth_headers)
+    assert resp.status_code == 200
+    # b was left out: it stays, after the listed ones.
+    assert [(g["id"], g["position"]) for g in resp.json()["groups"]] == [
+        (c, 0), (a, 1), (d, 2), (b, 3),
+    ]
+    assert client.get("/api/groups").json() == resp.json()
+
+
+def test_group_order_requires_a_token(client):
+    before = client.get("/api/groups").json()
+    ids = [g["id"] for g in before["groups"]][::-1]
+    assert client.put("/api/groups/order", json={"ids": ids}).status_code == 401
+    assert client.get("/api/groups").json() == before
+
+
+def test_group_order_rejects_unknown_and_repeated_ids(client, auth_headers):
+    before = client.get("/api/groups").json()
+    ids = [g["id"] for g in before["groups"]][::-1]
+    for bad in ([*ids, 9999], [*ids, ids[0]]):
+        resp = client.put("/api/groups/order", json={"ids": bad}, headers=auth_headers)
+        assert resp.status_code == 400
+    assert client.get("/api/groups").json() == before
+
+
 def test_delete_group_moves_its_videos_to_the_inbox(client, auth_headers):
     import db
     inbox = db.create_group(db.DEFAULT_UPLOAD_GROUP, "Inbox")

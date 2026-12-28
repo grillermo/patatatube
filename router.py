@@ -197,6 +197,10 @@ class GroupIconRequest(BaseModel):
     icon: str | None = None
 
 
+class GroupOrderRequest(BaseModel):
+    ids: list[int]
+
+
 class GroupUpdateRequest(BaseModel):
     label: str | None = None
     emoji: str | None = None
@@ -829,6 +833,18 @@ async def api_create_group(body: GroupCreateRequest, request: Request):
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=400, detail="That group name is taken") from None
     return serialize_group(group)
+
+
+@router.put("/api/groups/order")
+async def api_set_group_order(body: GroupOrderRequest, request: Request):
+    """Save the whole display order in one transaction. Groups missing from
+    `ids` stay, after the listed ones. Answers with the list as saved."""
+    _check_token(request)
+    if not db.set_group_order(body.ids):
+        raise HTTPException(status_code=400, detail="Unknown or repeated group id")
+    groups = db.list_groups()
+    print(f"[groups] order -> {[g['name'] for g in groups]}", flush=True)
+    return {"groups": [serialize_group(g) for g in groups]}
 
 
 @router.patch("/api/groups/{group_id}")

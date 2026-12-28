@@ -123,6 +123,37 @@ def test_create_group_appends_at_the_end(fresh_db):
     assert [g["name"] for g in fresh_db.list_groups()][-1] == "cooking"
 
 
+def _order(db):
+    return [g["id"] for g in db.list_groups()]
+
+
+def test_set_group_order_rewrites_every_position(fresh_db):
+    a, b, c, d = _order(fresh_db)
+    assert fresh_db.set_group_order([d, b, a, c]) is True
+    assert _order(fresh_db) == [d, b, a, c]
+    assert [g["position"] for g in fresh_db.list_groups()] == [0, 1, 2, 3]
+
+
+def test_set_group_order_keeps_missing_groups_after_the_listed_ones(fresh_db):
+    a, b, c, d = _order(fresh_db)
+    assert fresh_db.set_group_order([d, c]) is True
+    assert _order(fresh_db) == [d, c, a, b]
+
+
+@pytest.mark.parametrize("bad", ["unknown", "duplicate"])
+def test_set_group_order_rejects_bad_ids_and_writes_nothing(fresh_db, bad):
+    a, b, c, d = before = _order(fresh_db)
+    ids = [d, c, b, a, 9999] if bad == "unknown" else [d, c, b, a, d]
+    assert fresh_db.set_group_order(ids) is False
+    assert _order(fresh_db) == before
+
+
+def test_create_group_still_appends_after_a_reorder(fresh_db):
+    fresh_db.set_group_order(_order(fresh_db)[::-1])
+    created = fresh_db.create_group("cooking", "Cooking")
+    assert _order(fresh_db)[-1] == created["id"]
+
+
 def test_create_group_rejects_a_duplicate_name(fresh_db):
     with pytest.raises(sqlite3.IntegrityError):
         fresh_db.create_group("asmr", "Whatever")

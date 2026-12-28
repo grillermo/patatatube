@@ -631,6 +631,31 @@ def update_group(
         return dict(row)
 
 
+def set_group_order(ids: list[int]) -> bool:
+    """Put the groups in this order, all at once. False, with nothing written,
+    when `ids` repeats a group or names one that doesn't exist.
+
+    A group the caller left out (created on another device since it last
+    fetched) goes after the listed ones, keeping its order among the others
+    left out. Positions are rewritten as 0, 1, 2…, so `create_group` still
+    appends at the end."""
+    with _write_conn() as conn:
+        current = [
+            row["id"]
+            for row in conn.execute("SELECT id FROM groups ORDER BY position ASC, id ASC")
+        ]
+        listed = set(ids)
+        if len(listed) != len(ids) or not listed.issubset(current):
+            return False
+        order = [*ids, *(gid for gid in current if gid not in listed)]
+        conn.executemany(
+            "UPDATE groups SET position = ?, updated_at = CURRENT_TIMESTAMP "
+            "WHERE id = ? AND position != ?",
+            [(position, gid, position) for position, gid in enumerate(order)],
+        )
+        return True
+
+
 def set_group_icon(group_id: int, icon: str | None) -> dict | None:
     """Set (or, with None, clear) a group's generated cover icon."""
     with _conn() as conn:
