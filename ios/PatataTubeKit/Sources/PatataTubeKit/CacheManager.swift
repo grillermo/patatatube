@@ -294,6 +294,7 @@ public final class CacheManager: @unchecked Sendable {
     /// Deletes every cached MP4 and store entry for this video. Previews and
     /// posters are kept — small, still useful offline.
     public func removeAllCached(id: Int) {
+        DevLog.event(.cache, "removeAllCached", ["video_id": "\(id)"])
         downloads.removeAll { MediaKey.videoId(of: $0) == id }
     }
 
@@ -326,6 +327,7 @@ public final class CacheManager: @unchecked Sendable {
     /// Cancels every download and deletes every MP4, store entry and the
     /// completion history. Previews and posters stay (see `clearAllCovers`).
     public func clearAllVideos() {
+        DevLog.event(.cache, "clearAllVideos", ["downloads": "\(downloads.activeDownloads().count)"])
         downloads.removeAll()
         let contents = (try? fileManager.contentsOfDirectory(atPath: root.path)) ?? []
         for name in contents where name.hasSuffix(".mp4") || name.hasPrefix("hls-") {
