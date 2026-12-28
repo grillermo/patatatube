@@ -26,6 +26,9 @@ Paths below are relative to the **repo root** (`/Users/grillermo/c/patatatube`).
   (`scp` + `mv`; `PATATATUBE_PUBLISH_HOST` / `PATATATUBE_PUBLISH_REMOTE_DIR`
   override it), and on the macmini it is a local copy.
 - Ruby, xcodegen and full Xcode (for `scripts/deploy/ipa_builder.rb`).
+  `./deploy` needs Ruby 3+. Plain SSH to the immunemac finds the system Ruby
+  2.6, which dies with syntax errors before doing anything, so start with
+  `export PATH=$HOME/.rbenv/shims:/opt/homebrew/bin:$PATH`.
 - `PATATATUBE_UPLOAD_BASE=https://files.chiq.me` in the repo `.env`, and
   `ios/PatataTube/Config/Local.xcconfig` (gitignored) with
   `PATATATUBE_BUNDLE_ID` and `DEVELOPMENT_TEAM`.
