@@ -32,7 +32,7 @@ struct AboutView: View {
 
                 VStack(spacing: 2) {
                     Text("Guillermo Siliceo")
-                    Text("© 2026 Guillermo Siliceo. All rights reserved.")
+                    Text("© 2027 Guillermo Siliceo. All rights reserved.")
                         .foregroundStyle(.secondary)
                 }
                 .font(.footnote)
